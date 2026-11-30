@@ -49,7 +49,7 @@ export default defineConfig(({ mode }) => {
           ],
         },
         manifest: {
-          name: 'AgroField Planner',
+          name: 'AgroField CRM',
           short_name: 'AgroField',
           description: 'Registro de visitas comerciales de Agrocentro, con y sin internet.',
           theme_color: '#086840',

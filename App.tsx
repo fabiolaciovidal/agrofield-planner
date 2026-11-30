@@ -601,7 +601,7 @@ const App: React.FC = () => {
             aria-label="Ir al inicio"
           >
             <img src="/agrocentro.png" alt="Agrocentro" className="h-10 w-auto sm:h-12" />
-            <span className="hidden text-left text-xs font-bold leading-tight sm:block" style={{ color: 'var(--pd-g)' }}>AgroField<br /><span className="font-medium" style={{ color: 'var(--pd-muted)' }}>Visitas comerciales</span></span>
+            <span className="hidden text-left text-sm font-extrabold leading-tight sm:block" style={{ color: 'var(--pd-g)' }}>AgroField CRM</span>
           </button>
           <div className="flex shrink-0 items-center gap-2">
             <OnlineStatusPill isOnline={isOnline} pendingActions={pendingActionsCount} />

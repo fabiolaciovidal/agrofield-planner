@@ -28,8 +28,8 @@ const Login: React.FC<LoginProps> = ({ onLogin, error, isOnline }) => {
       <div className="max-w-md w-full bg-white p-6 sm:p-8 rounded-2xl border" style={{ borderColor: 'var(--pd-line)' }}>
         <div className="text-center mb-6">
             <img src="/agrocentro.png" alt="Agrocentro" className="mx-auto mb-3 h-16 w-auto" />
-            <h1 className="pd-h1" style={{ fontSize: '1.5rem' }}>Visitas comerciales</h1>
-            <p className="pd-help" style={{ marginBottom: 0 }}>Ingrese con su correo de la empresa</p>
+            <h1 className="pd-h1" style={{ fontSize: '1.5rem' }}>AgroField CRM</h1>
+            <p className="pd-help" style={{ marginBottom: 0 }}>Registro de visitas a clientes y prospectos</p>
         </div>
         <form onSubmit={handleSubmit} className="space-y-6">
           {!isOnline && (
