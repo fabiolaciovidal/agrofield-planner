@@ -1,4 +1,3 @@
-import { GoogleGenAI } from "@google/genai";
 import { MOCK_CLIENTS, MOCK_VISITS } from '../constants';
 import { Client, Visit, User, Interaction, Task, Campaign, SalesPlan, AppUser, SyncAction } from '../types';
 import * as db from './db';
@@ -6,8 +5,13 @@ import * as sync from './sync';
 import * as supabaseClient from './supabaseClient';
 
 import { exportToCSV } from '../utils/export';
+import { newRecordId } from '../utils/ids';
 
-const DEMO_DATA_ENABLED = import.meta.env.DEV && import.meta.env.VITE_ENABLE_DEMO_DATA === 'true';
+const ADMIN_USERS_API = import.meta.env.VITE_ADMIN_API_URL || '/api/admin-users';
+
+export const isBackendConfigured = (): boolean => supabaseClient.isSupabaseConfigured();
+
+const DEMO_DATA_ENABLED =import.meta.env.DEV && import.meta.env.VITE_ENABLE_DEMO_DATA === 'true';
 
 export const getErrorMessage = (error: unknown, fallback: string): string => {
     if (error instanceof Error && error.message) return error.message;
@@ -73,6 +77,32 @@ export const reconcileVisits = (cloudVisits: Visit[], actions: SyncAction[]): Vi
         }
     }
 
+    return [...merged.values()];
+};
+
+// Las interacciones y tareas creadas sin conexión siguen en la cola hasta que
+// se sincronizan; al leer desde la nube hay que conservarlas en pantalla.
+export const reconcileInteractions = (cloud: Interaction[], actions: SyncAction[]): Interaction[] => {
+    const merged = new Map(cloud.map((item) => [item.id, item]));
+    for (const action of actions) {
+        if (action.type === 'CREATE_INTERACTION') {
+            const item = action.payload as Interaction;
+            merged.set(item.id, item);
+        }
+    }
+    return [...merged.values()].sort((a, b) => b.date.localeCompare(a.date));
+};
+
+export const reconcileTasks = (cloud: Task[], actions: SyncAction[]): Task[] => {
+    const merged = new Map(cloud.map((item) => [item.id, item]));
+    for (const action of actions) {
+        if (action.type === 'CREATE_TASK' || action.type === 'UPDATE_TASK') {
+            const item = action.payload as Task;
+            merged.set(item.id, item);
+        } else if (action.type === 'DELETE_TASK') {
+            merged.delete(action.payload as number);
+        }
+    }
     return [...merged.values()];
 };
 
@@ -203,7 +233,7 @@ export const createAppUser = async (
         throw new Error('Tu sesión expiró. Vuelve a iniciar sesión.');
     }
 
-    const response = await fetch('/api/admin-users', {
+    const response = await fetch(ADMIN_USERS_API, {
         method: 'POST',
         headers: {
             'Authorization': 'Bearer ' + accessToken,
@@ -227,25 +257,13 @@ export const createAppUser = async (
 };
 
 export const setAppUserActive = async (id: string, active: boolean): Promise<AppUser> => {
-    const accessToken = await supabaseClient.getAccessToken();
-    if (!accessToken) {
-        throw new Error('Tu sesión expiró. Vuelve a iniciar sesión.');
+    // Activar/desactivar solo cambia app_users; las políticas RLS permiten
+    // hacerlo a Admin/Gerente, así que no necesita el servidor (que en
+    // Firebase Hosting no existe).
+    if (!supabaseClient.isSupabaseConfigured()) {
+        throw new Error('Supabase no está configurado.');
     }
-
-    const response = await fetch('/api/admin-users', {
-        method: 'PATCH',
-        headers: {
-            'Authorization': 'Bearer ' + accessToken,
-            'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ id, active }),
-    });
-
-    const result = await response.json() as AppUser & { error?: string };
-    if (!response.ok) {
-        throw new Error(result.error || 'No se pudo actualizar el usuario.');
-    }
-    return result;
+    return supabaseClient.setAppUserActive(id, active);
 };
 
 // --- DATA INITIALIZATION ---
@@ -427,7 +445,7 @@ export const purgeAllClients = async (
 };
 
 export const createClient = async (newClientData: Omit<Client, 'id'>, isOnline: boolean): Promise<Client> => {
-    const newClient: Client = { ...newClientData, id: Date.now() };
+    const newClient: Client = { ...newClientData, id: newRecordId() };
     await db.createClient(newClient);
 
     if (isOnline && supabaseClient.isSupabaseConfigured()) {
@@ -514,7 +532,7 @@ export const getVisits = async (isOnline: boolean, userId?: string, campaignId?:
 };
 
 export const createVisit = async (newVisitData: Omit<Visit, 'id'>, isOnline: boolean): Promise<Visit> => {
-    const newVisit: Visit = { ...newVisitData, id: Date.now() };
+    const newVisit: Visit = { ...newVisitData, id: newRecordId() };
     await db.createVisit(newVisit);
 
     if (isOnline && supabaseClient.isSupabaseConfigured()) {
@@ -558,10 +576,9 @@ export const getInteractions = async (isOnline: boolean, clientId?: number): Pro
     if (isOnline && supabaseClient.isSupabaseConfigured()) {
         try {
             const cloudInteractions = await supabaseClient.fetchInteractions();
-            await db.saveInteractions(cloudInteractions);
-            // Optional: Update local DB with only relevant interactions or all
-            // For now, return all cloud interactions
-            return clientId ? cloudInteractions.filter(i => i.clientId === clientId) : cloudInteractions;
+            const interactions = reconcileInteractions(cloudInteractions, await db.getSyncQueue());
+            await db.saveInteractions(interactions);
+            return clientId ? interactions.filter(i => i.clientId === clientId) : interactions;
         } catch (e) {
             console.warn("Supabase fetch failed, using local cache", e);
         }
@@ -570,7 +587,7 @@ export const getInteractions = async (isOnline: boolean, clientId?: number): Pro
 };
 
 export const createInteraction = async (interactionData: Omit<Interaction, 'id'>, isOnline: boolean): Promise<Interaction> => {
-    const newInteraction: Interaction = { ...interactionData, id: Date.now() };
+    const newInteraction: Interaction = { ...interactionData, id: newRecordId() };
     await db.createInteraction(newInteraction);
 
     if (isOnline && supabaseClient.isSupabaseConfigured()) {
@@ -595,8 +612,9 @@ export const getTasks = async (isOnline: boolean, clientId?: number): Promise<Ta
     if (isOnline && supabaseClient.isSupabaseConfigured()) {
         try {
             const cloudTasks = await supabaseClient.fetchTasks();
-            await db.saveTasks(cloudTasks);
-            return clientId ? cloudTasks.filter(t => t.clientId === clientId) : cloudTasks;
+            const tasks = reconcileTasks(cloudTasks, await db.getSyncQueue());
+            await db.saveTasks(tasks);
+            return clientId ? tasks.filter(t => t.clientId === clientId) : tasks;
         } catch (e) {
             console.warn("Supabase fetch failed", e);
         }
@@ -605,7 +623,7 @@ export const getTasks = async (isOnline: boolean, clientId?: number): Promise<Ta
 };
 
 export const upsertTask = async (task: Task | Omit<Task, 'id'>, isOnline: boolean): Promise<Task> => {
-    const taskToSave: Task = ('id' in task) ? task : { ...task, id: Date.now() };
+    const taskToSave: Task = ('id' in task) ? task : { ...task, id: newRecordId() };
     await db.saveTask(taskToSave);
 
     if (isOnline && supabaseClient.isSupabaseConfigured()) {
@@ -682,12 +700,13 @@ export const getSalesPlans = async (isOnline: boolean, userId?: string, campaign
 
 // --- AI SERVICE ---
 const API_KEY = import.meta.env.VITE_API_KEY || '';
-let ai: GoogleGenAI | null = null;
-if (API_KEY) ai = new GoogleGenAI({ apiKey: API_KEY });
 
 export const getAgronomicSuggestion = async (crop: string, stage: string, problem: string): Promise<string> => {
-    if (!ai) return "AI Assistant is disabled (API Key missing).";
+    if (!API_KEY) return "El asistente de IA está desactivado.";
     try {
+        // Carga diferida: la librería de IA no entra en la carga inicial de la app.
+        const { GoogleGenAI } = await import("@google/genai");
+        const ai = new GoogleGenAI({ apiKey: API_KEY });
         const prompt = `Act as an expert agronomist. Crop: ${crop}, Stage: ${stage}, Problem: ${problem}. Provide technical advice in markdown.`;
         const result = await ai.models.generateContent({ 
             model: 'gemini-1.5-flash', 
@@ -715,6 +734,10 @@ export const buildVisitsReportRows = (visits: Visit[]) => visits.map((visit) => 
     checkInLat: visit.checkIn?.coords.lat ?? '',
     checkInLon: visit.checkIn?.coords.lon ?? '',
     checkInAccuracy: visit.checkIn?.accuracy ?? '',
+    checkInDistanceMeters: visit.checkIn?.distanceMeters ?? '',
+    checkInOutOfRange: visit.checkIn?.outOfRange ?? '',
+    visitType: visit.visitType || '',
+    outcome: visit.outcome || '',
     checkOutTime: visit.checkOut ? new Date(visit.checkOut.time).toISOString() : '',
     checkOutLat: visit.checkOut?.coords?.lat ?? '',
     checkOutLon: visit.checkOut?.coords?.lon ?? '',
@@ -735,6 +758,7 @@ export const exportVisitsReport = async () => {
     const headers = [
         'id', 'clientId', 'vendedorId', 'campaignId', 'date', 'timeSlot', 'status',
         'checkInTime', 'checkInLat', 'checkInLon', 'checkInAccuracy',
+        'checkInDistanceMeters', 'checkInOutOfRange', 'visitType', 'outcome',
         'checkOutTime', 'checkOutLat', 'checkOutLon', 'checkOutAccuracy',
         'durationMinutes', 'surveyRecordedAt', 'surveyUnchanged', 'surveyTotalHectares',
         'surveyCrops', 'notes', 'commitments'

@@ -52,6 +52,21 @@ export const fetchAppUsers = async (): Promise<AppUser[]> => {
     }));
 };
 
+export const setAppUserActive = async (id: string, active: boolean): Promise<AppUser> => {
+    if (!supabase) throw new Error("Supabase not configured");
+    const { data, error } = await supabase.from('app_users').update({ active }).eq('id', id).select().single();
+    if (error) throw error;
+    return {
+        id: data.id,
+        name: data.name,
+        email: data.email,
+        role: data.role,
+        sellerCode: data.sellerCode,
+        active: data.active,
+        createdAt: data.createdAt,
+    };
+};
+
 export const fetchCurrentAppUser = async (authId: string, email: string): Promise<AppUser | null> => {
     if (!supabase) return null;
 
@@ -141,9 +156,24 @@ export const fetchVisits = async (vendedorId?: string, campaignId?: string): Pro
     return data as Visit[];
 };
 
+// Columnas agregadas por supabase_add_visit_wizard_fields.sql. Si la migración
+// todavía no se ejecutó, la visita se guarda igual sin esos campos.
+const OPTIONAL_VISIT_COLUMNS = ['visitType', 'outcome'] as const;
+
+const isMissingColumnError = (error: any): boolean => {
+    const text = `${error?.code || ''} ${error?.message || ''}`;
+    return text.includes('PGRST204') || /column .* does not exist|Could not find the '.*' column/i.test(text);
+};
+
 export const upsertVisit = async (visit: Visit): Promise<Visit> => {
     if (!supabase) throw new Error("Supabase not configured");
-    const { data, error } = await supabase.from('visits').upsert(visit).select().single();
+    let { data, error } = await supabase.from('visits').upsert(visit).select().single();
+    if (error && isMissingColumnError(error)) {
+        const legacy: Record<string, unknown> = { ...visit };
+        OPTIONAL_VISIT_COLUMNS.forEach((column) => delete legacy[column]);
+        ({ data, error } = await supabase.from('visits').upsert(legacy).select().single());
+        if (!error) return { ...(data as Visit), visitType: visit.visitType, outcome: visit.outcome };
+    }
     if (error) throw error;
     return data as Visit;
 };

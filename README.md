@@ -24,6 +24,24 @@ Antes de publicar:
     npm test
     npm run build
 
+## Firebase Hosting
+
+Publicada en https://agrofield-crm.web.app (proyecto Firebase `agrofield-crm`).
+Firebase solo sirve la app; los datos siguen en Supabase.
+
+    npm run deploy:firebase
+
+El build toma `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` y
+`VITE_ADMIN_API_URL` de `.env.local`. La creación de usuarios usa la función
+de Vercel (`api/admin-users.ts`), que acepta llamadas desde `*.web.app`.
+
+Antes de usar el registro de visitas nuevo, ejecutar
+`supabase_add_visit_wizard_fields.sql` (agrega tipo y resultado de visita).
+Sin esa migración la visita se guarda igual, sin esos dos campos.
+
+Para probar la interfaz sin backend: `npx vite --mode uitest` con un
+`.env.uitest.local` que deje vacías las variables de Supabase.
+
 ## Android
 
 AgroField también puede compilarse como aplicación Android con Capacitor. El

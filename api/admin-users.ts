@@ -28,7 +28,34 @@ const readJsonBody = async (request: IncomingMessage): Promise<CreateUserBody> =
     return JSON.parse(Buffer.concat(chunks).toString('utf8')) as CreateUserBody;
 };
 
+// La app publicada en Firebase Hosting llama a esta función de Vercel desde
+// otro dominio. Solo se aceptan los orígenes de AgroField.
+const DEFAULT_ALLOWED_ORIGIN = /^https:\/\/agrofield[a-z0-9-]*\.(web\.app|firebaseapp\.com)$/;
+
+const isAllowedOrigin = (origin: string): boolean => {
+    if (!origin) return false;
+    const extra = (process.env.ALLOWED_ORIGINS || '').split(',').map((item) => item.trim()).filter(Boolean);
+    return DEFAULT_ALLOWED_ORIGIN.test(origin) || extra.includes(origin);
+};
+
+const applyCors = (request: IncomingMessage, response: ServerResponse) => {
+    const origin = String(request.headers.origin || '');
+    if (isAllowedOrigin(origin)) {
+        response.setHeader('Access-Control-Allow-Origin', origin);
+        response.setHeader('Vary', 'Origin');
+        response.setHeader('Access-Control-Allow-Methods', 'POST, PATCH, OPTIONS');
+        response.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+        response.setHeader('Access-Control-Max-Age', '86400');
+    }
+};
+
 export default async function handler(request: IncomingMessage, response: ServerResponse) {
+    applyCors(request, response);
+    if (request.method === 'OPTIONS') {
+        response.statusCode = 204;
+        response.end();
+        return;
+    }
     if (request.method !== 'POST' && request.method !== 'PATCH') {
         response.setHeader('Allow', 'POST, PATCH');
         sendJson(response, 405, { error: 'Método no permitido.' });

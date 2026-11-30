@@ -2,6 +2,7 @@ import React from 'react';
 import { Visit, Client, ClientPriority, LeadStatus } from '../types';
 import { VisitCard } from './VisitCard';
 import * as api from '../services/api';
+import { todayLocal } from '../utils/localDate';
 import { countCachedMapTiles, evaluateOfflineReadiness, OFFLINE_LAST_SYNC_KEY } from '../utils/offlineReadiness';
 
 interface DashboardProps {
@@ -22,7 +23,7 @@ interface DashboardProps {
 }
 
 const Dashboard: React.FC<DashboardProps> = ({ visits, clients, onSelectVisit, onNavigateToImport, onFilterClients, salesPlan, isAdmin = false, sellerCode, onSyncComplete, isOnline, pendingActions, hasSavedSession, campaignId, campaignName }) => {
-  const today = new Date().toISOString().split('T')[0];
+  const today = todayLocal();
   const todaysVisits = visits.filter(v => v.date === today);
 
   const completedToday = todaysVisits.filter(v => v.status === 'Completed').length;

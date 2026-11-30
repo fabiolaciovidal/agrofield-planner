@@ -9,6 +9,10 @@ import { buildRescheduledVisits } from '../utils/visitRescheduling';
 import { cropNamesFromProfile, ensureAgriculturalProfileHasCrop, getAgriculturalProfile, validateAgriculturalProfile } from '../utils/clientAgriculture';
 import AgriculturalProfileForm from './AgriculturalProfileForm';
 import { formatVisitTimeSlot, getVisitTimeRange, isValidVisitTimeRange } from '../utils/visitTime';
+import { hasClientLocation } from '../utils/clientLocation';
+import { addDaysLocal, toLocalDateInput } from '../utils/localDate';
+import { compressImageFile } from '../utils/image';
+import { VISIT_STATUS_LABEL, visitOutcomeLabel, visitTypeLabel } from '../utils/labels';
 
 interface VisitDetailProps {
   visit: Visit;
@@ -29,18 +33,7 @@ const LocationIcon = () => (
 
 const DEMO_LOCATION_ENABLED = import.meta.env.DEV && import.meta.env.VITE_ENABLE_DEMO_DATA === 'true';
 
-const toLocalDateInput = (date: Date) => {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-};
-
-const getTomorrowDate = () => {
-  const tomorrow = new Date();
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  return toLocalDateInput(tomorrow);
-};
+const getTomorrowDate = () => addDaysLocal(1);
 
 const VisitDetail: React.FC<VisitDetailProps> = ({ visit: initialVisit, onBack, onUpdateVisit, onUpdateClient, onCreateVisit, isOnline }) => {
   const [visit, setVisit] = useState<Visit>(initialVisit);
@@ -167,7 +160,13 @@ const VisitDetail: React.FC<VisitDetailProps> = ({ visit: initialVisit, onBack, 
       .then(async (resolvedPosition) => {
         const position = requireLiveVisitPosition(resolvedPosition);
         const userCoords = position.coords;
-        const distance = haversineDistance(userCoords, client.coords);
+        // Cliente sin ubicación (prospecto): la primera llegada define el predio.
+        if (!hasClientLocation(client)) {
+          const locatedClient = await api.updateClient({ ...client, coords: userCoords }, isOnline);
+          setClient(locatedClient);
+          onUpdateClient(locatedClient);
+        }
+        const distance = hasClientLocation(client) ? haversineDistance(userCoords, client.coords!) : 0;
 
         if (distance <= 200) { // 200m tolerance
           const updatedVisitData = {
@@ -245,17 +244,25 @@ const VisitDetail: React.FC<VisitDetailProps> = ({ visit: initialVisit, onBack, 
   };
 
   const handleAddTask = async () => {
-      if (!newTaskDesc.trim()) return;
-      const newTask: Task = {
-          id: Date.now(),
-          description: newTaskDesc,
-          dueDate: new Date(new Date().setDate(new Date().getDate() + 7)).toISOString().split('T')[0], // Due in 7 days
-          completed: false
-      };
-      const updatedVisitData = { ...visit, tasks: [...visit.tasks, newTask] };
-      const updatedVisit = await api.updateVisit(updatedVisitData, isOnline);
-      onUpdateVisit(updatedVisit);
-      setNewTaskDesc('');
+      if (!newTaskDesc.trim() || loading) return;
+      setLoading(true);
+      try {
+          // La tarea va a la tabla de tareas (visible en la ficha del cliente)
+          // y también queda dentro de la visita.
+          const newTask: Task = await api.upsertTask({
+              clientId: visit.clientId,
+              visitId: visit.id,
+              description: newTaskDesc.trim(),
+              dueDate: addDaysLocal(7),
+              completed: false
+          } as Omit<Task, 'id'>, isOnline);
+          const updatedVisit = await api.updateVisit({ ...visit, tasks: [...(visit.tasks || []), newTask] }, isOnline);
+          setVisit(updatedVisit);
+          onUpdateVisit(updatedVisit);
+          setNewTaskDesc('');
+      } finally {
+          setLoading(false);
+      }
   };
 
   const handleReschedule = async () => {
@@ -300,24 +307,22 @@ const VisitDetail: React.FC<VisitDetailProps> = ({ visit: initialVisit, onBack, 
   };
 
   const handleSaveNotes = async () => {
-      const updatedVisitData = { ...visit, notes: notesDraft };
-      const updatedVisit = await api.updateVisit(updatedVisitData, isOnline);
-      onUpdateVisit(updatedVisit);
-      setMessage(!isOnline ? 'Notas guardadas localmente. Se sincronizarán más tarde.' : 'Notas guardadas.');
-  };
-
-  const fileToBase64 = (file: File): Promise<string> => {
-    return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.readAsDataURL(file);
-        reader.onload = () => resolve(reader.result as string);
-        reader.onerror = error => reject(error);
-    });
+      if (loading) return;
+      setLoading(true);
+      try {
+          const updatedVisitData = { ...visit, notes: notesDraft };
+          const updatedVisit = await api.updateVisit(updatedVisitData, isOnline);
+          setVisit(updatedVisit);
+          onUpdateVisit(updatedVisit);
+          setMessage(!isOnline ? 'Notas guardadas localmente. Se sincronizarán más tarde.' : 'Notas guardadas.');
+      } finally {
+          setLoading(false);
+      }
   };
 
   const handlePhotoUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
       if (event.target.files) {
-          const filePromises = Array.from(event.target.files).map(fileToBase64);
+          const filePromises = Array.from(event.target.files).map(compressImageFile);
           const base64Photos = await Promise.all(filePromises);
           const newPhotos = [...photos, ...base64Photos];
           setPhotos(newPhotos);
@@ -364,13 +369,21 @@ const VisitDetail: React.FC<VisitDetailProps> = ({ visit: initialVisit, onBack, 
             </div>
         )}
 
-        {visit.checkIn?.coords && (
+        <p className="mt-1 text-sm font-semibold text-gray-600">
+          {VISIT_STATUS_LABEL[visit.status]}
+          {visit.visitType ? ` · ${visitTypeLabel(visit.visitType)}` : ''}
+          {visit.outcome ? ` · ${visitOutcomeLabel(visit.outcome)}` : ''}
+          {visit.checkIn?.outOfRange ? ` · ⚠️ registrada a ${visit.checkIn.distanceMeters ?? '?'} m del punto del cliente` : ''}
+          {visit.status === 'Completed' && !visit.checkIn ? ' · sin GPS' : ''}
+        </p>
+
+        {visit.checkIn?.coords && hasClientLocation(client) && (
             <div className="my-4 h-64 border rounded-xl overflow-hidden shadow-inner">
                 <OfflineMap 
                     center={visit.checkIn.coords} 
                     markerTitle="Tu ubicación al Check-In"
                     markers={[
-                        { lat: client.coords.lat, lon: client.coords.lon, title: `Lugar de Finca: ${client.farmName}`, color: 'red' }
+                        { lat: client.coords!.lat, lon: client.coords!.lon, title: `Lugar de Finca: ${client.farmName}`, color: 'red' }
                     ]}
                 />
             </div>

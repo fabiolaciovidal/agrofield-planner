@@ -1,5 +1,7 @@
 export type LeadStatus = 'Prospect' | 'Active' | 'Inactive' | 'Lost';
 export type ClientPriority = 'High' | 'Medium' | 'Low';
+export type VisitType = 'Seguimiento' | 'Venta' | 'Cobranza' | 'Presentacion' | 'Tecnica' | 'Primera';
+export type VisitOutcome = 'Interesado' | 'Cotizacion' | 'Pedido' | 'SinInteres' | 'Pendiente';
 
 export interface CropProductionRecord {
   id: string;
@@ -29,10 +31,11 @@ export interface Client {
   name: string;
   farmName: string;
   address: string;
-  coords: {
+  // Opcional: un prospecto puede registrarse antes de conocer el predio.
+  coords?: {
     lat: number;
     lon: number;
-  };
+  } | null;
   contactPerson: string;
   phone: string;
   accountStatus: 'OK' | 'Overdue' | 'At Risk';
@@ -64,6 +67,8 @@ export interface Visit {
     time: number;
     coords: { lat: number; lon: number };
     accuracy?: number;
+    distanceMeters?: number; // distancia al punto registrado del cliente
+    outOfRange?: boolean;    // true si se registró lejos del punto del cliente
   };
   checkOut?: {
     time: number;
@@ -75,6 +80,8 @@ export interface Visit {
   tasks: Task[];
   commitments: string;
   productiveSurvey?: VisitProductiveSurvey;
+  visitType?: VisitType;
+  outcome?: VisitOutcome;
   vendedorId?: string;
   campaignId?: string;
 }
@@ -128,6 +135,7 @@ export enum View {
   ADMIN_VISIT_TRACKING = 'ADMIN_VISIT_TRACKING',
   PLANNER = 'PLANNER',
   VISIT_DETAIL = 'VISIT_DETAIL',
+  VISIT_WIZARD = 'VISIT_WIZARD',
   CLIENTS = 'CLIENTS',
   CLIENT_DETAIL = 'CLIENT_DETAIL', // New view for CRM client profile
   INTERACTIONS = 'INTERACTIONS', 

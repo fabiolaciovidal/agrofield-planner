@@ -11,6 +11,7 @@
     "android:open": "npm run android:sync && cap open android",
     "android:apk:debug": "npm run android:sync && cd android && gradlew.bat assembleDebug",
     "preview": "vite preview",
+    "deploy:firebase": "npm test && npm run build && firebase deploy --only hosting",
     "test": "vitest run"
   },
   "dependencies": {

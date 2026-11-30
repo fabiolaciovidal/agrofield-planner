@@ -24,11 +24,12 @@ const Login: React.FC<LoginProps> = ({ onLogin, error, isOnline }) => {
   };
 
   return (
-    <div className="data-entry-surface min-h-screen bg-gray-100 flex flex-col justify-center items-center">
-      <div className="max-w-md w-full bg-white p-8 rounded-lg shadow-lg">
-        <div className="text-center mb-8">
-            <h1 className="text-2xl font-bold text-green-700">AgroField Planner</h1>
-            <p className="text-gray-500">Inicia sesión para continuar</p>
+    <div className="data-entry-surface min-h-screen flex flex-col justify-center items-center p-4" style={{ background: '#f1f5f2' }}>
+      <div className="max-w-md w-full bg-white p-6 sm:p-8 rounded-2xl border" style={{ borderColor: 'var(--pd-line)' }}>
+        <div className="text-center mb-6">
+            <img src="/agrocentro.png" alt="Agrocentro" className="mx-auto mb-3 h-16 w-auto" />
+            <h1 className="pd-h1" style={{ fontSize: '1.5rem' }}>Visitas comerciales</h1>
+            <p className="pd-help" style={{ marginBottom: 0 }}>Ingrese con su correo de la empresa</p>
         </div>
         <form onSubmit={handleSubmit} className="space-y-6">
           {!isOnline && (
@@ -78,7 +79,7 @@ const Login: React.FC<LoginProps> = ({ onLogin, error, isOnline }) => {
             <button
               type="submit"
               disabled={loading || !username || !password}
-              className="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-green-600 hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 disabled:bg-gray-400"
+              className="pd-btn primary wide"
             >
               {loading ? 'Ingresando...' : 'Ingresar'}
             </button>
