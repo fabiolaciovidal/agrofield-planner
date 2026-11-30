@@ -4,6 +4,94 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ------------------------------------------------------------------
+ * Estilo "Parte Diario" de Agrocentro: botones grandes, una pregunta por
+ * pantalla y barra fija Atrás / Siguiente. Se usa en el flujo del asesor.
+ * ------------------------------------------------------------------ */
+:root {
+    --pd-g: #086840;
+    --pd-gd: #134533;
+    --pd-gl: #e7f2ea;
+    --pd-line: #d5e2d9;
+    --pd-ink: #17261d;
+    --pd-muted: #5a6b60;
+    --pd-warn: #a05a00;
+    --pd-warnbg: #fff3df;
+    --pd-bad: #a3341b;
+    --pd-badbg: #fde9e3;
+    --pd-r: 18px;
+}
+
+body { background: #f1f5f2; color: var(--pd-ink); -webkit-tap-highlight-color: transparent; }
+
+.pd-h1 { font-size: 1.75rem; line-height: 1.2; font-weight: 800; margin: .15em 0 .25em; color: var(--pd-ink); }
+.pd-help { color: var(--pd-muted); margin: 0 0 16px; font-size: 1.05rem; }
+
+.pd-pill { display: inline-flex; align-items: center; gap: 6px; padding: 7px 13px; border-radius: 999px; background: var(--pd-gl); color: var(--pd-gd); font-weight: 650; font-size: .85rem; white-space: nowrap; }
+.pd-pill.off { background: #eceeed; color: #4b5550; }
+.pd-pill.wait { background: var(--pd-warnbg); color: var(--pd-warn); }
+
+.pd-progress { display: flex; gap: 5px; margin: 2px 0 14px; }
+.pd-progress i { flex: 1; height: 8px; border-radius: 4px; background: #dbe5de; }
+.pd-progress i.on { background: var(--pd-g); }
+
+.pd-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+.pd-tiles.list { grid-template-columns: 1fr; }
+.pd-tile { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 108px; padding: 14px 12px; border: 3px solid var(--pd-line); border-radius: var(--pd-r); background: #fff; font-weight: 700; font-size: 1.05rem; text-align: center; line-height: 1.2; box-shadow: 0 2px 0 #c9d8ce; color: var(--pd-ink); }
+.pd-tile .ico { font-size: 2.3rem; line-height: 1; }
+.pd-tile small { font-weight: 500; color: var(--pd-muted); font-size: .82rem; }
+.pd-tile.sel { border-color: var(--pd-g); background: var(--pd-gl); box-shadow: 0 0 0 3px #08684033; }
+.pd-tile.sel::after { content: "✓"; position: absolute; top: 6px; right: 12px; font-weight: 800; font-size: 1.3rem; color: var(--pd-g); }
+.pd-tile:active { transform: translateY(2px); box-shadow: none; }
+.pd-tile.write { border-style: dashed; color: var(--pd-g); }
+.pd-tile.row { flex-direction: row; justify-content: flex-start; text-align: left; min-height: 76px; gap: 14px; }
+.pd-tile.row .ico { font-size: 1.9rem; }
+.pd-tile.row .txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pd-tile.row .txt b { overflow-wrap: anywhere; }
+
+.pd-btn { min-height: 64px; padding: 10px 22px; border-radius: var(--pd-r); border: 3px solid var(--pd-g); background: #fff; color: var(--pd-g); font-weight: 750; font-size: 1.1rem; display: inline-flex; align-items: center; justify-content: center; gap: 10px; }
+.pd-btn.primary { background: var(--pd-g); color: #fff; }
+.pd-btn:disabled { background: #b8c9be; border-color: #b8c9be; color: #fff; }
+.pd-btn.wide { width: 100%; }
+.pd-btn.danger { border-color: var(--pd-bad); color: var(--pd-bad); }
+.pd-btn.huge { min-height: 120px; font-size: 1.45rem; width: 100%; }
+.pd-btn.huge .ico { font-size: 2.4rem; }
+.pd-btn.small { min-height: 48px; font-size: 1rem; padding: 6px 16px; border-width: 2px; }
+
+.pd-card { background: #fff; border-radius: var(--pd-r); padding: 16px 18px; border: 1px solid var(--pd-line); }
+.pd-chips { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 14px; }
+.pd-chip { border: 2px solid var(--pd-line); background: #fff; border-radius: 999px; padding: 9px 16px; font-weight: 650; font-size: .95rem; min-height: 46px; color: var(--pd-ink); }
+.pd-chip.sel { background: var(--pd-g); border-color: var(--pd-g); color: #fff; }
+
+.pd-input, .pd-textarea, .pd-select { width: 100%; font-size: 1.15rem; padding: 14px 16px; border: 3px solid var(--pd-line); border-radius: 14px; background: #fff; color: var(--pd-ink); }
+.pd-input:focus, .pd-textarea:focus, .pd-select:focus { border-color: var(--pd-g); outline: none; box-shadow: none; }
+.pd-textarea { min-height: 150px; resize: vertical; }
+.pd-label { display: block; font-weight: 700; margin: 14px 0 6px; font-size: 1rem; }
+
+.pd-notice { border-radius: 14px; padding: 12px 14px; font-size: 1rem; }
+.pd-notice.ok { background: var(--pd-gl); color: var(--pd-gd); }
+.pd-notice.warn { background: var(--pd-warnbg); color: var(--pd-warn); }
+.pd-notice.bad { background: var(--pd-badbg); color: var(--pd-bad); }
+
+.pd-foot { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: flex; gap: 12px; padding: 12px max(16px, calc((100% - 860px) / 2)) calc(12px + env(safe-area-inset-bottom)); background: #fffffff2; border-top: 1px solid var(--pd-line); backdrop-filter: blur(6px); }
+.pd-foot .pd-btn { min-height: 64px; }
+.pd-foot .pd-btn.primary { flex: 1; }
+
+.pd-done { text-align: center; padding: 24px 8px; }
+.pd-done .big { font-size: 5.5rem; line-height: 1; }
+
+/* Borde visible para todos los campos (Tailwind no trae estilos de formulario). */
+:where(.data-entry-surface) :where(input:not([type='checkbox']):not([type='radio']):not([type='file']), select, textarea) {
+    border: 2px solid var(--pd-line);
+    border-radius: 10px;
+    padding: 8px 10px;
+    background-color: #fff;
+}
+:where(.data-entry-surface) :where(input, select, textarea):focus {
+    border-color: var(--pd-g);
+    outline: none;
+}
+
 .map-container {
     height: 100%;
     width: 100%;

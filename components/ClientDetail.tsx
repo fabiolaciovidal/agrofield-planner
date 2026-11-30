@@ -1,10 +1,21 @@
 import React, { useState, useEffect } from 'react';
-import { Client, Interaction, Task } from '../types';
+import { Client, Interaction, Task, Visit } from '../types';
 import * as api from '../services/api';
 import Spinner from './Spinner';
 import OfflineMap from './OfflineMap';
 import { getBestEffortCurrentPosition } from '../utils/geolocation';
 import ClientProfileSections from './ClientProfileSections';
+import { hasClientLocation } from '../utils/clientLocation';
+import { formatDateLong } from '../utils/localDate';
+import { VISIT_STATUS_LABEL, visitOutcomeLabel, visitTypeLabel } from '../utils/labels';
+import { mergeClientTasks } from '../utils/clientTasks';
+
+const INTERACTION_LABEL: Record<Interaction['type'], string> = {
+    Call: 'Llamada',
+    Email: 'Correo',
+    Meeting: 'Visita / reunión',
+    Note: 'Nota',
+};
 
 interface ClientDetailProps {
     client: Client;
@@ -12,17 +23,26 @@ interface ClientDetailProps {
     isOnline: boolean;
     onUpdateClient: (updatedClient: Client) => void;
     onDeleteClient: (clientId: number) => void;
+    visits?: Visit[];
+    onStartVisit?: (client: Client) => void;
+    onSelectVisit?: (visit: Visit) => void;
 }
 
-const ClientDetail: React.FC<ClientDetailProps> = ({ client, onBack, isOnline, onUpdateClient, onDeleteClient }) => {
+const ClientDetail: React.FC<ClientDetailProps> = ({ client, onBack, isOnline, onUpdateClient, onDeleteClient, visits = [], onStartVisit, onSelectVisit }) => {
     const [interactions, setInteractions] = useState<Interaction[]>([]);
     const [tasks, setTasks] = useState<Task[]>([]);
     const [isLoading, setIsLoading] = useState(true);
     const [newInteraction, setNewInteraction] = useState({ type: 'Meeting' as any, summary: '', details: '' });
     const [isAddingInteraction, setIsAddingInteraction] = useState(false);
     const [isEditingLocation, setIsEditingLocation] = useState(false);
-    const [tempCoords, setTempCoords] = useState({ lat: client.coords.lat, lon: client.coords.lon });
+    const [tempCoords, setTempCoords] = useState<{ lat: number | string; lon: number | string }>({ lat: client.coords?.lat ?? '', lon: client.coords?.lon ?? '' });
     const [isCapturing, setIsCapturing] = useState(false);
+    const [savingNote, setSavingNote] = useState(false);
+    const [savingLocation, setSavingLocation] = useState(false);
+    const hasLocation = hasClientLocation(client);
+    const clientVisits = visits
+        .filter((visit) => visit.clientId === client.id)
+        .sort((a, b) => b.date.localeCompare(a.date));
 
     useEffect(() => {
         const loadData = async () => {
@@ -50,21 +70,28 @@ const ClientDetail: React.FC<ClientDetailProps> = ({ client, onBack, isOnline, o
     };
 
     const handleAddInteraction = async () => {
-        if (!newInteraction.summary) return;
-        const interaction = await api.createInteraction({
-            clientId: client.id,
-            date: new Date().toISOString(),
-            ...newInteraction
-        }, isOnline);
-        setInteractions([interaction, ...interactions]);
-        setNewInteraction({ type: 'Meeting', summary: '', details: '' });
-        setIsAddingInteraction(false);
+        if (!newInteraction.summary.trim() || savingNote) return;
+        setSavingNote(true);
+        try {
+            const interaction = await api.createInteraction({
+                clientId: client.id,
+                date: new Date().toISOString(),
+                ...newInteraction
+            }, isOnline);
+            setInteractions([interaction, ...interactions]);
+            setNewInteraction({ type: 'Meeting', summary: '', details: '' });
+            setIsAddingInteraction(false);
+        } finally {
+            setSavingNote(false);
+        }
     };
 
+    const allTasks = mergeClientTasks(tasks, clientVisits, client.id);
+
     const handleToggleTask = async (task: Task) => {
-        const updatedTask = { ...task, completed: !task.completed };
+        const updatedTask = { ...task, clientId: client.id, completed: !task.completed };
+        setTasks((current) => [...current.filter(t => t.id !== task.id), updatedTask]);
         await api.upsertTask(updatedTask, isOnline);
-        setTasks(tasks.map(t => t.id === task.id ? updatedTask : t));
     };
 
     const handleCaptureLocation = () => {
@@ -87,10 +114,21 @@ const ClientDetail: React.FC<ClientDetailProps> = ({ client, onBack, isOnline, o
     };
 
     const handleSaveLocation = async () => {
-        const updatedClient = { ...client, coords: tempCoords };
-        const result = await api.updateClient(updatedClient, isOnline);
-        onUpdateClient(result);
-        setIsEditingLocation(false);
+        const lat = Number(tempCoords.lat);
+        const lon = Number(tempCoords.lon);
+        if (String(tempCoords.lat) === '' || String(tempCoords.lon) === '' || !hasClientLocation({ coords: { lat, lon } })) {
+            alert('Ingrese una latitud y longitud válidas o capture el GPS.');
+            return;
+        }
+        if (savingLocation) return;
+        setSavingLocation(true);
+        try {
+            const result = await api.updateClient({ ...client, coords: { lat, lon } }, isOnline);
+            onUpdateClient(result);
+            setIsEditingLocation(false);
+        } finally {
+            setSavingLocation(false);
+        }
     };
 
     if (isLoading) return <div className="flex justify-center p-12"><Spinner /></div>;
@@ -109,6 +147,10 @@ const ClientDetail: React.FC<ClientDetailProps> = ({ client, onBack, isOnline, o
                 </div>
             </header>
 
+            {onStartVisit && (
+                <button onClick={() => onStartVisit(client)} className="pd-btn primary wide">📝 Registrar visita a este cliente</button>
+            )}
+
             {/* Quick Actions Bar */}
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 sm:gap-4">
                 <a 
@@ -120,8 +162,8 @@ const ClientDetail: React.FC<ClientDetailProps> = ({ client, onBack, isOnline, o
                     </svg>
                     <span>Llamar</span>
                 </a>
-                <a 
-                    href={`https://www.google.com/maps/search/?api=1&query=${client.coords.lat},${client.coords.lon}`} 
+                {hasLocation && <a
+                    href={`https://www.google.com/maps/search/?api=1&query=${client.coords!.lat},${client.coords!.lon}`}
                     target="_blank" 
                     rel="noopener noreferrer"
                     className="min-w-0 bg-blue-50 text-blue-700 font-bold py-3 px-4 rounded-xl flex items-center justify-center space-x-2 hover:bg-blue-100 transition-colors border border-blue-200"
@@ -129,8 +171,8 @@ const ClientDetail: React.FC<ClientDetailProps> = ({ client, onBack, isOnline, o
                     <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
                         <path fillRule="evenodd" d="M5.05 4.05a7 7 0 119.9 9.9L10 18.9l-4.95-4.95a7 7 0 010-9.9zM10 11a2 2 0 100-4 2 2 0 000 4z" clipRule="evenodd" />
                     </svg>
-                    <span>Navegar</span>
-                </a>
+                    <span>Cómo llegar</span>
+                </a>}
                 <button 
                     onClick={() => setIsEditingLocation(!isEditingLocation)}
                     className="min-w-0 bg-purple-50 text-purple-700 font-bold py-3 px-4 rounded-xl flex items-center justify-center space-x-2 hover:bg-purple-100 transition-colors border border-purple-200"
@@ -143,13 +185,17 @@ const ClientDetail: React.FC<ClientDetailProps> = ({ client, onBack, isOnline, o
             </div>
 
             {/* Interactive Map Section */}
-            <div className="h-64 rounded-2xl overflow-hidden shadow-sm border border-gray-100">
-                <OfflineMap 
-                    center={client.coords} 
-                    markerTitle={client.farmName} 
-                    markers={[{ lat: client.coords.lat, lon: client.coords.lon, title: client.farmName, color: 'green' }]}
-                />
-            </div>
+            {hasLocation ? (
+                <div className="h-64 rounded-2xl overflow-hidden shadow-sm border border-gray-100">
+                    <OfflineMap
+                        center={client.coords!}
+                        markerTitle={client.farmName}
+                        markers={[{ lat: client.coords!.lat, lon: client.coords!.lon, title: client.farmName, color: 'green' }]}
+                    />
+                </div>
+            ) : (
+                <div className="pd-notice warn">📍 Este cliente todavía no tiene ubicación. Se guardará sola en la próxima visita, o toque "Ubicación" para cargarla.</div>
+            )}
 
             {/* Location Edit Form */}
             {isEditingLocation && (
@@ -161,7 +207,8 @@ const ClientDetail: React.FC<ClientDetailProps> = ({ client, onBack, isOnline, o
                             <input 
                                 type="number" 
                                 value={tempCoords.lat}
-                                onChange={(e) => setTempCoords({...tempCoords, lat: parseFloat(e.target.value)})}
+                                step="any"
+                                onChange={(e) => setTempCoords({...tempCoords, lat: e.target.value})}
                                 className="w-full text-sm border-purple-200 rounded-lg focus:ring-purple-500"
                             />
                         </div>
@@ -170,7 +217,8 @@ const ClientDetail: React.FC<ClientDetailProps> = ({ client, onBack, isOnline, o
                             <input 
                                 type="number" 
                                 value={tempCoords.lon}
-                                onChange={(e) => setTempCoords({...tempCoords, lon: parseFloat(e.target.value)})}
+                                step="any"
+                                onChange={(e) => setTempCoords({...tempCoords, lon: e.target.value})}
                                 className="w-full text-sm border-purple-200 rounded-lg focus:ring-purple-500"
                             />
                         </div>
@@ -185,6 +233,7 @@ const ClientDetail: React.FC<ClientDetailProps> = ({ client, onBack, isOnline, o
                         </button>
                         <button 
                             onClick={handleSaveLocation}
+                            disabled={savingLocation}
                             className="w-full py-2 px-4 bg-green-600 text-white rounded-lg text-sm font-bold hover:bg-green-700 transition-colors sm:w-auto sm:flex-1"
                         >
                             Guardar Ubicación
@@ -259,16 +308,43 @@ const ClientDetail: React.FC<ClientDetailProps> = ({ client, onBack, isOnline, o
 
                 {/* Main CRM Content */}
                 <div className="md:col-span-2 space-y-6">
+                    {/* Historial de visitas */}
+                    <section className="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
+                        <h3 className="text-lg font-bold text-gray-800 mb-4">Visitas ({clientVisits.length})</h3>
+                        {clientVisits.length === 0 ? (
+                            <p className="text-sm text-gray-400 italic">Todavía no hay visitas.</p>
+                        ) : (
+                            <div className="space-y-2">
+                                {clientVisits.slice(0, 15).map((visit) => (
+                                    <button
+                                        key={visit.id}
+                                        onClick={() => onSelectVisit?.(visit)}
+                                        className="flex w-full items-start justify-between gap-3 rounded-lg border border-gray-100 p-3 text-left hover:bg-gray-50"
+                                    >
+                                        <span className="min-w-0">
+                                            <span className="block text-sm font-bold text-gray-800">{formatDateLong(visit.date)}</span>
+                                            <span className="block text-xs text-gray-500">
+                                                {[visitTypeLabel(visit.visitType), visitOutcomeLabel(visit.outcome)].filter(Boolean).join(' · ') || visit.timeSlot}
+                                            </span>
+                                            {visit.notes && <span className="mt-1 block truncate text-xs text-gray-500">{visit.notes}</span>}
+                                        </span>
+                                        <span className="shrink-0 rounded-full bg-gray-100 px-2 py-1 text-xs font-semibold text-gray-600">{VISIT_STATUS_LABEL[visit.status]}</span>
+                                    </button>
+                                ))}
+                            </div>
+                        )}
+                    </section>
+
                     {/* Tasks */}
                     <section className="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
                         <div className="flex justify-between items-center mb-4">
-                            <h3 className="text-lg font-bold text-gray-800">Tareas Pendientes</h3>
+                            <h3 className="text-lg font-bold text-gray-800">Tareas</h3>
                         </div>
                         <div className="space-y-2">
-                            {tasks.length === 0 ? (
+                            {allTasks.length === 0 ? (
                                 <p className="text-sm text-gray-400 italic">No hay tareas pendientes.</p>
                             ) : (
-                                tasks.map(task => (
+                                allTasks.map(task => (
                                     <div key={task.id} className="flex items-center space-x-3 p-2 hover:bg-gray-50 rounded-lg group">
                                         <input 
                                             type="checkbox" 
@@ -329,7 +405,7 @@ const ClientDetail: React.FC<ClientDetailProps> = ({ client, onBack, isOnline, o
                                 />
                                 <div className="flex justify-end space-x-2">
                                     <button onClick={() => setIsAddingInteraction(false)} className="text-xs text-gray-500 px-3 py-1 hover:bg-gray-100 rounded">Cancelar</button>
-                                    <button onClick={handleAddInteraction} className="text-xs text-white bg-green-600 px-3 py-1 hover:bg-green-700 rounded font-semibold">Guardar</button>
+                                    <button onClick={handleAddInteraction} disabled={savingNote} className="text-sm text-white bg-green-600 px-4 py-2 hover:bg-green-700 rounded font-semibold disabled:bg-gray-400">{savingNote ? 'Guardando…' : 'Guardar'}</button>
                                 </div>
                             </div>
                         )}
@@ -342,8 +418,8 @@ const ClientDetail: React.FC<ClientDetailProps> = ({ client, onBack, isOnline, o
                                     <div key={interaction.id} className="relative pl-6 pb-6 border-l border-gray-100 last:pb-0">
                                         <div className="absolute left-[-5px] top-1 h-2.5 w-2.5 rounded-full bg-green-500 shadow-[0_0_0_4px_white]"></div>
                                         <div className="flex justify-between items-start mb-1">
-                                            <span className="text-xs font-bold text-green-600 uppercase tracking-wide">{interaction.type}</span>
-                                            <span className="text-xs text-gray-400">{new Date(interaction.date).toLocaleDateString()}</span>
+                                            <span className="text-xs font-bold text-green-600 uppercase tracking-wide">{INTERACTION_LABEL[interaction.type] || interaction.type}</span>
+                                            <span className="text-xs text-gray-400">{new Date(interaction.date).toLocaleDateString('es-BO')}</span>
                                         </div>
                                         <h4 className="text-sm font-bold text-gray-800">{interaction.summary}</h4>
                                         <p className="text-sm text-gray-600 mt-1">{interaction.details}</p>

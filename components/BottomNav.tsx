@@ -17,11 +17,11 @@ const NavItem: React.FC<{
   <button
     onClick={onClick}
     className={`flex flex-col items-center justify-center w-full pt-2 pb-1 transition-colors duration-200 ${
-      isActive ? 'text-green-600' : 'text-gray-500 hover:text-green-500'
+      isActive ? "text-green-700" : "text-gray-500 hover:text-green-600"
     }`}
   >
     {icon}
-    <span className="text-xs">{label}</span>
+    <span className="text-sm font-semibold">{label}</span>
   </button>
 );
 
@@ -35,21 +35,21 @@ const BottomNav: React.FC<BottomNavProps> = ({ currentView, setView, isCommercia
     <div className="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 shadow-t-md z-10">
       <div className="max-w-4xl mx-auto flex justify-around">
         <NavItem
-          label="Panel"
+          label="Inicio"
           icon={<HomeIcon className="h-6 w-6 mb-1"/>}
           isActive={currentView === View.DASHBOARD}
           onClick={() => setView(View.DASHBOARD)}
         />
         <NavItem
-          label="Agenda"
+          label="Visitas"
           icon={<CalendarIcon className="h-6 w-6 mb-1"/>}
-          isActive={currentView === View.PLANNER}
+          isActive={currentView === View.PLANNER || currentView === View.VISIT_DETAIL}
           onClick={() => setView(View.PLANNER)}
         />
         <NavItem
           label="Clientes"
           icon={<UsersIcon className="h-6 w-6 mb-1"/>}
-          isActive={currentView === View.CLIENTS}
+          isActive={currentView === View.CLIENTS || currentView === View.CLIENT_DETAIL}
           onClick={() => setView(View.CLIENTS)}
         />
         {isCommercialAdmin && (

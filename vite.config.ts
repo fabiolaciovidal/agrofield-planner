@@ -1,11 +1,20 @@
 import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
+import { execSync } from 'node:child_process'
+
+const gitShortSha = () => {
+  try {
+    return execSync('git rev-parse --short HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+  } catch {
+    return '';
+  }
+};
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, '.', '');
-  const buildId = process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 7) || 'local';
+  const buildId = process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 7) || gitShortSha() || 'local';
   const isNativeBuild = mode === 'native';
   return {
     base: '/',
@@ -17,7 +26,7 @@ export default defineConfig(({ mode }) => {
         // interfere with native plugin injection.
         disable: isNativeBuild,
         registerType: 'autoUpdate',
-        includeAssets: ['vite.svg', 'icon-192.svg', 'icon-512.svg', 'icon-192.png', 'icon-512.png'],
+        includeAssets: ['agrocentro.png', 'vite.svg', 'icon-192.svg', 'icon-512.svg', 'icon-192.png', 'icon-512.png'],
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
           navigateFallback: 'index.html',
@@ -40,11 +49,11 @@ export default defineConfig(({ mode }) => {
           ],
         },
         manifest: {
-          name: 'AgroField Planner',
+          name: 'AgroField CRM',
           short_name: 'AgroField',
-          description: 'A mobile-first application for agricultural engineers to plan their weekly visits, record visit details with validated geolocation, generate follow-up tasks, and receive AI-powered agronomic suggestions.',
-          theme_color: '#16a34a',
-          background_color: '#f3f4f6',
+          description: 'Registro de visitas comerciales de Agrocentro, con y sin internet.',
+          theme_color: '#086840',
+          background_color: '#f1f5f2',
           display: 'standalone',
           start_url: '/',
           icons: [

@@ -15,8 +15,23 @@ import AdminCommercial from './components/AdminCommercial';
 import AdminUsers from './components/AdminUsers';
 import AdminHome from './components/AdminHome';
 import AdminVisitTracking from './components/AdminVisitTracking';
+import SellerHome from './components/SellerHome';
+import VisitWizard, { readVisitDraft } from './components/VisitWizard';
 import { getAuthorizedView } from './viewAuthorization';
 import { readOfflineSessionUser } from './utils/offlineSession';
+
+interface WizardContext {
+  visit?: Visit | null;
+  clientId?: number | null;
+  resume?: boolean;
+  key: number;
+}
+
+const upsertById = <T extends { id: number }>(items: T[], item: T): T[] => (
+  items.some((existing) => existing.id === item.id)
+    ? items.map((existing) => (existing.id === item.id ? item : existing))
+    : [...items, item]
+);
 
 const SESSION_USER_KEY = 'agrofield_session_user';
 const SESSION_CAMPAIGN_KEY = 'agrofield_selected_campaign';
@@ -27,33 +42,13 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
 
-const OnlineStatusIcon: React.FC<{ isOnline: boolean; pendingActions: number }> = ({ isOnline, pendingActions }) => {
-    const title = isOnline
-        ? (pendingActions > 0 ? `En línea - Sincronizando ${pendingActions} acciones` : 'En línea')
-        : `Sin conexión - ${pendingActions} acciones pendientes`;
-
-    return (
-        <div className="flex items-center space-x-2" title={title}>
-            {pendingActions > 0 && (
-                <span className="flex items-center space-x-1 px-2 py-0.5 bg-yellow-100 text-yellow-700 rounded-full text-xs font-bold animate-pulse">
-                     <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" viewBox="0 0 20 20" fill="currentColor">
-                        <path fillRule="evenodd" d="M4 2a1 1 0 011 1v2.101a7.002 7.002 0 0111.601 2.566 1 1 0 11-1.885.666A5.002 5.002 0 005.999 7H9a1 1 0 010 2H4a1 1 0 01-1-1V3a1 1 0 011-1zm.008 9.057a1 1 0 011.276.61A5.002 5.002 0 0014.001 13H11a1 1 0 110-2h5a1 1 0 011 1v5a1 1 0 11-2 0v-2.101a7.002 7.002 0 01-11.601-2.566 1 1 0 01.61-1.276z" clipRule="evenodd" />
-                    </svg>
-                    <span>{pendingActions}</span>
-                </span>
-            )}
-            {isOnline ? (
-                <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6 text-green-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z" />
-                </svg>
-            ) : (
-                <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" />
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z" />
-                </svg>
-            )}
-        </div>
-    );
+const OnlineStatusPill: React.FC<{ isOnline: boolean; pendingActions: number }> = ({ isOnline, pendingActions }) => {
+    if (pendingActions > 0) {
+        return <span className="pd-pill wait" role="status">⏳ {pendingActions} por enviar</span>;
+    }
+    return isOnline
+        ? <span className="pd-pill" role="status">📶 Con internet</span>
+        : <span className="pd-pill off" role="status">📵 Sin internet</span>;
 };
 
 
@@ -77,6 +72,9 @@ const App: React.FC = () => {
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [clientLeadStatusFilter, setClientLeadStatusFilter] = useState<LeadStatus | null>(null);
   const [clientPriorityFilter, setClientPriorityFilter] = useState<ClientPriority | null>(null);
+  const [wizard, setWizard] = useState<WizardContext>({ key: 0 });
+  const [wizardReturnView, setWizardReturnView] = useState<View>(View.DASHBOARD);
+  const [showMenu, setShowMenu] = useState(false);
   const dataScopeUserId = user?.role === 'Gerente' || user?.role === 'Admin'
     ? undefined
     : (user?.sellerCode || user?.id);
@@ -100,7 +98,9 @@ const App: React.FC = () => {
         // Desbloquear primero con la activación local. La validación remota se
         // realiza después y no deja al vendedor esperando cuando la señal es mala.
         restoreSavedUser();
-        if (!navigator.onLine) {
+        // Sin internet, o sin backend configurado (modo de prueba local), no hay
+        // contra qué validar: se trabaja con la sesión guardada.
+        if (!navigator.onLine || !api.isBackendConfigured()) {
           return;
         }
 
@@ -341,16 +341,40 @@ const App: React.FC = () => {
       setClientPriorityFilter(null);
   };
 
+  const startVisitWizard = useCallback((options: { visit?: Visit; clientId?: number; resume?: boolean } = {}) => {
+    // Al retomar un borrador de una visita programada, se recupera esa visita
+    // para completarla en lugar de crear otra.
+    const draftVisitId = options.resume ? readVisitDraft()?.visitId : null;
+    const visit = options.visit || (draftVisitId != null ? visits.find((item) => item.id === draftVisitId) : undefined) || null;
+    setWizard((current) => ({ visit, clientId: options.clientId ?? null, resume: options.resume, key: current.key + 1 }));
+    setWizardReturnView(currentView === View.VISIT_WIZARD ? View.DASHBOARD : currentView);
+    setCurrentView(View.VISIT_WIZARD);
+  }, [currentView, visits]);
+
   const navigateToVisit = useCallback((visit: Visit) => {
+    // El asesor registra sus visitas programadas con el asistente paso a paso.
+    if (!isAdminUser && (visit.status === 'Planned' || visit.status === 'InProgress')) {
+      startVisitWizard({ visit });
+      return;
+    }
     setSelectedVisit(visit);
     setVisitReturnView(currentView);
     setCurrentView(View.VISIT_DETAIL);
-  }, [currentView]);
+  }, [currentView, isAdminUser, startVisitWizard]);
 
   const navigateToClient = useCallback((client: Client) => {
     setSelectedClient(client);
     setCurrentView(View.CLIENT_DETAIL);
   }, []);
+
+  const handleWizardClientSaved = (client: Client) => {
+    setClients((prev) => upsertById(prev, client));
+    setSelectedClient((current) => (current?.id === client.id ? client : current));
+  };
+
+  const handleWizardVisitSaved = (visit: Visit) => {
+    setVisits((prev) => upsertById(prev, visit));
+  };
 
   const handleUpdateVisit = (updatedVisit: Visit) => {
     setVisits(prev => prev.map(v => v.id === updatedVisit.id ? updatedVisit : v));
@@ -380,8 +404,49 @@ const App: React.FC = () => {
     if (isLoading && !clients.length) return <div className="flex justify-center items-center h-64"><Spinner /></div>;
 
     const authorizedView = getAuthorizedView(currentView, isAdminUser);
+    const campaignName = campaigns.find((campaign) => campaign.id === selectedCampaignId)?.name;
     switch (authorizedView) {
+      case View.VISIT_WIZARD:
+        return (
+          <VisitWizard
+            key={wizard.key}
+            clients={clients}
+            isOnline={isOnline}
+            sellerCode={user?.sellerCode || user?.id}
+            campaignId={selectedCampaignId || undefined}
+            initialVisit={wizard.visit}
+            initialClientId={wizard.clientId}
+            resumeDraft={wizard.resume}
+            onClientSaved={handleWizardClientSaved}
+            onVisitSaved={handleWizardVisitSaved}
+            onExit={() => {
+              setCurrentView(wizardReturnView);
+              sync.getQueueCount().then(setPendingActionsCount);
+            }}
+            onOpenClient={(client) => {
+              setSelectedClient(client);
+              setCurrentView(View.CLIENT_DETAIL);
+            }}
+          />
+        );
       case View.DASHBOARD:
+        if (!isAdminUser) {
+          return (
+            <SellerHome
+              userName={user?.name}
+              visits={visits}
+              clients={clients}
+              isOnline={isOnline}
+              pendingActions={pendingActionsCount}
+              sellerCode={dataScopeUserId}
+              campaignName={campaignName}
+              onStartVisit={(options) => startVisitWizard(options)}
+              onOpenVisits={() => setCurrentView(View.PLANNER)}
+              onOpenClients={() => setCurrentView(View.CLIENTS)}
+              onSyncComplete={fetchData}
+            />
+          );
+        }
         return (
             <Dashboard
                 visits={visits}
@@ -452,6 +517,9 @@ const App: React.FC = () => {
                 isOnline={isOnline}
                 onUpdateClient={handleUpdateClient}
                 onDeleteClient={handleDeleteClient}
+                visits={visits}
+                onStartVisit={isAdminUser ? undefined : (client) => startVisitWizard({ clientId: client.id })}
+                onSelectVisit={navigateToVisit}
               />
           ) : (
             <ClientList
@@ -523,56 +591,75 @@ const App: React.FC = () => {
   }
 
   return (
-    <div className="min-h-screen overflow-x-hidden bg-gray-50 font-sans text-gray-800 flex flex-col">
-      <header className="bg-white shadow-md sticky top-0 z-10 border-b border-green-100">
-        <div className="max-w-4xl mx-auto px-3 sm:px-4 py-3 flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <h1 className="text-lg sm:text-xl font-extrabold text-green-700 flex items-center gap-2 leading-tight">
-                <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
-                </svg>
-                <span className="break-words">AgroField CRM</span>
-            </h1>
-            <p className="truncate text-xs font-medium text-gray-500">Bienvenido, {user?.name} · versión {__APP_BUILD__}</p>
-          </div>
-          <div className="flex max-w-[145px] shrink-0 flex-wrap items-center justify-end gap-1.5 sm:max-w-none">
-            <select
-                value={selectedCampaignId}
-                onChange={(e) => {
-                    setSelectedCampaignId(e.target.value);
-                    localStorage.setItem(SESSION_CAMPAIGN_KEY, e.target.value);
-                }}
-                aria-label="Campaña activa"
-                className="max-w-[58px] sm:max-w-[180px] text-[10px] bg-green-50 text-green-700 font-bold border-none rounded-md py-1 focus:ring-0 cursor-pointer uppercase"
-            >
-                {campaigns.map(c => (
-                    <option key={c.id} value={c.id}>{c.name}</option>
-                ))}
-            </select>
-            <OnlineStatusIcon isOnline={isOnline} pendingActions={pendingActionsCount}/>
-            <button onClick={handleLogout} className="text-xs bg-red-100 text-red-600 font-bold px-2 sm:px-3 py-1.5 rounded-lg hover:bg-red-200 transition-colors">
-                SALIR
-            </button>
-            {installPrompt && (
-              <button onClick={handleInstallApp} className="text-xs bg-green-100 text-green-700 font-bold px-2 sm:px-3 py-1.5 rounded-lg hover:bg-green-200 transition-colors">
-                  INSTALAR
-              </button>
+    <div className="min-h-screen overflow-x-hidden font-sans flex flex-col" style={{ background: '#f1f5f2' }}>
+      <header className="sticky top-0 z-20 border-b bg-white" style={{ borderColor: 'var(--pd-line)' }}>
+        <div className="max-w-4xl mx-auto px-3 sm:px-4 py-2 flex items-center justify-between gap-2">
+          <button
+            type="button"
+            className="flex min-w-0 items-center gap-2"
+            onClick={() => currentView !== View.VISIT_WIZARD && setCurrentView(View.DASHBOARD)}
+            aria-label="Ir al inicio"
+          >
+            <img src="/agrocentro.png" alt="Agrocentro" className="h-10 w-auto sm:h-12" />
+            <span className="hidden text-left text-sm font-extrabold leading-tight sm:block" style={{ color: 'var(--pd-g)' }}>AgroField CRM</span>
+          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <OnlineStatusPill isOnline={isOnline} pendingActions={pendingActionsCount} />
+            {currentView !== View.VISIT_WIZARD && (
+              <button
+                type="button"
+                onClick={() => setShowMenu((open) => !open)}
+                aria-expanded={showMenu}
+                aria-label="Menú"
+                className="h-11 w-11 rounded-full text-2xl leading-none"
+                style={{ background: 'var(--pd-gl)', color: 'var(--pd-gd)' }}
+              >☰</button>
             )}
           </div>
         </div>
+        {showMenu && currentView !== View.VISIT_WIZARD && (
+          <div className="max-w-4xl mx-auto px-3 pb-3 sm:px-4">
+            <div className="pd-card space-y-3">
+              <p className="text-sm"><b>{user?.name}</b><br /><span style={{ color: 'var(--pd-muted)' }}>{user?.username} · versión {__APP_BUILD__}</span></p>
+              <label className="block text-sm font-semibold">Campaña
+                <select
+                    value={selectedCampaignId}
+                    onChange={(e) => {
+                        setSelectedCampaignId(e.target.value);
+                        localStorage.setItem(SESSION_CAMPAIGN_KEY, e.target.value);
+                    }}
+                    className="pd-select mt-1"
+                >
+                    {campaigns.length === 0 && <option value="">Sin campañas</option>}
+                    {campaigns.map(c => (
+                        <option key={c.id} value={c.id}>{c.name}</option>
+                    ))}
+                </select>
+              </label>
+              <div className="flex flex-wrap gap-2">
+                {installPrompt && (
+                  <button onClick={handleInstallApp} className="pd-btn small">📲 Instalar en el teléfono</button>
+                )}
+                <button onClick={() => { setShowMenu(false); handleLogout(); }} className="pd-btn small danger">Cerrar sesión</button>
+              </div>
+            </div>
+          </div>
+        )}
       </header>
 
-      <main className="data-entry-surface flex-grow pb-24">
+      <main className={`data-entry-surface flex-grow ${currentView === View.VISIT_WIZARD ? 'pb-8' : 'pb-24'}`} onClick={() => showMenu && setShowMenu(false)}>
         <div className="max-w-4xl mx-auto p-4 animate-fadeIn">
           {renderView()}
         </div>
       </main>
 
-      <BottomNav
-        currentView={currentView}
-        setView={setCurrentView}
-        isCommercialAdmin={isAdminUser}
-      />
+      {currentView !== View.VISIT_WIZARD && (
+        <BottomNav
+          currentView={currentView}
+          setView={setCurrentView}
+          isCommercialAdmin={isAdminUser}
+        />
+      )}
     </div>
   );
 };

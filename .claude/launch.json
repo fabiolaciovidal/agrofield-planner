@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "agrofield-dev",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["vite", "--port", "5173", "--strictPort"],
+      "port": 5173
+    },
+    {
+      "name": "agrofield-uitest",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["vite", "--mode", "uitest", "--port", "5174", "--strictPort"],
+      "port": 5174
+    }
+  ]
+}

@@ -3,6 +3,8 @@ import { Client, ClientPriority, LeadStatus } from '../types';
 import Modal from './Modal';
 import * as api from '../services/api';
 import { getBestEffortCurrentPosition } from '../utils/geolocation';
+import { ACCOUNT_STATUS_LABEL, LEAD_STATUS_LABEL } from '../utils/labels';
+import { addDaysLocal } from '../utils/localDate';
 
 const statusColorMap = {
   OK: 'bg-green-100 text-green-800',
@@ -52,6 +54,8 @@ const AddClientModal: React.FC<AddClientModalProps> = ({
     const [erpCode, setErpCode] = useState('');
     const [locationMessage, setLocationMessage] = useState('');
     const [isGettingLocation, setIsGettingLocation] = useState(false);
+    const [saving, setSaving] = useState(false);
+    const [formError, setFormError] = useState('');
     const isDirty = Boolean(
         name.trim() ||
         farmName.trim() ||
@@ -130,11 +134,20 @@ const AddClientModal: React.FC<AddClientModalProps> = ({
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
+        if (saving) return;
+        const hasLat = String(lat).trim() !== '';
+        const hasLon = String(lon).trim() !== '';
+        if (hasLat !== hasLon) {
+            setFormError('Complete latitud y longitud, o deje ambas vacías.');
+            return;
+        }
         const newClient: Omit<Client, 'id'> = {
-            name,
-            farmName,
+            name: name.trim(),
+            farmName: farmName.trim() || name.trim(),
             address: address.trim() || 'Sin dirección registrada',
-            coords: { lat: Number(lat), lon: Number(lon) },
+            // La ubicación es opcional: un prospecto se puede cargar desde la oficina
+            // y la primera visita guardará la ubicación del predio.
+            coords: hasLat && hasLon ? { lat: Number(lat), lon: Number(lon) } : null,
             contactPerson: name,
             phone,
             accountStatus: 'OK',
@@ -144,13 +157,22 @@ const AddClientModal: React.FC<AddClientModalProps> = ({
             erpCode: erpCode || '',
             vendedorId: sellerCode.trim() || assignedSellerCode || undefined,
         };
-        const createdClient = await api.createClient(newClient, isOnline);
-        onCreateClient(createdClient);
-        handleClose(true);
+        setSaving(true);
+        setFormError('');
+        try {
+            const createdClient = await api.createClient(newClient, isOnline);
+            onCreateClient(createdClient);
+            handleClose(true);
+        } catch (error) {
+            console.error('No se pudo guardar el cliente:', error);
+            setFormError('No se pudo guardar el cliente. Vuelva a intentarlo.');
+        } finally {
+            setSaving(false);
+        }
     };
 
     return (
-        <Modal isOpen={isOpen} onClose={() => handleClose()} title="Registrar Nuevo Cliente">
+        <Modal isOpen={isOpen} onClose={() => handleClose()} title="Nuevo cliente o prospecto">
             <form onSubmit={handleSubmit} className="space-y-4">
                 <div>
                     <label className="block text-sm font-medium text-gray-700">Nombre del Cliente</label>
@@ -161,8 +183,8 @@ const AddClientModal: React.FC<AddClientModalProps> = ({
                     <input type="text" value={erpCode} onChange={(e) => setErpCode(e.target.value)} className="mt-1 block w-full rounded-md border-gray-300 shadow-sm" placeholder="Ej: A-100"/>
                 </div>
                  <div>
-                    <label className="block text-sm font-medium text-gray-700">Nombre de la Finca</label>
-                    <input type="text" value={farmName} onChange={(e) => setFarmName(e.target.value)} required className="mt-1 block w-full rounded-md border-gray-300 shadow-sm"/>
+                    <label className="block text-sm font-medium text-gray-700">Nombre de la finca o empresa (opcional)</label>
+                    <input type="text" value={farmName} onChange={(e) => setFarmName(e.target.value)} className="mt-1 block w-full rounded-md border-gray-300 shadow-sm"/>
                 </div>
                  <div>
                     <label className="block text-sm font-medium text-gray-700">Dirección / Referencia (Opcional)</label>
@@ -202,7 +224,8 @@ const AddClientModal: React.FC<AddClientModalProps> = ({
                 </div>
 
                 <div>
-                    <label className="block text-sm font-medium text-gray-700">Ubicación de la Finca</label>
+                    <label className="block text-sm font-medium text-gray-700">Ubicación del predio (opcional)</label>
+                    <p className="text-xs text-gray-500">Si no está en el predio, déjela vacía: se guardará en la primera visita.</p>
                     <button type="button" onClick={handleGetCurrentLocation} disabled={isGettingLocation} className="mt-1 w-full flex items-center justify-center px-4 py-2 border border-gray-300 rounded-md shadow-sm text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 disabled:bg-gray-200 disabled:cursor-not-allowed">
                         <LocationPinIcon />
                         {isGettingLocation ? 'Obteniendo...' : 'Obtener Ubicación Actual'}
@@ -213,17 +236,18 @@ const AddClientModal: React.FC<AddClientModalProps> = ({
                 <div className="grid grid-cols-2 gap-4">
                     <div>
                         <label className="block text-sm font-medium text-gray-700">Latitud</label>
-                        <input type="number" step="any" value={lat} onChange={(e) => setLat(e.target.value)} required placeholder="-34.123456" className="mt-1 block w-full rounded-md border-gray-300 shadow-sm"/>
+                        <input type="number" step="any" value={lat} onChange={(e) => setLat(e.target.value)} placeholder="-34.123456" className="mt-1 block w-full rounded-md border-gray-300 shadow-sm"/>
                     </div>
                     <div>
                         <label className="block text-sm font-medium text-gray-700">Longitud</label>
-                        <input type="number" step="any" value={lon} onChange={(e) => setLon(e.target.value)} required placeholder="-56.123456" className="mt-1 block w-full rounded-md border-gray-300 shadow-sm"/>
+                        <input type="number" step="any" value={lon} onChange={(e) => setLon(e.target.value)} placeholder="-56.123456" className="mt-1 block w-full rounded-md border-gray-300 shadow-sm"/>
                     </div>
                 </div>
 
+                {formError && <p className="rounded-md bg-red-50 p-2 text-sm text-red-700" role="alert">{formError}</p>}
                 <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
                     <button type="button" onClick={() => handleClose()} className="w-full px-4 py-2 text-sm font-medium text-gray-700 bg-gray-200 rounded-md hover:bg-gray-300 sm:w-auto">Cancelar</button>
-                    <button type="submit" className="w-full px-4 py-2 text-sm font-medium text-white bg-green-600 rounded-md hover:bg-green-700 sm:w-auto">Guardar Cliente</button>
+                    <button type="submit" disabled={saving} className="w-full px-4 py-2 text-sm font-medium text-white bg-green-600 rounded-md hover:bg-green-700 disabled:bg-gray-400 sm:w-auto">{saving ? 'Guardando…' : 'Guardar cliente'}</button>
                 </div>
             </form>
         </Modal>
@@ -281,9 +305,7 @@ const ClientList: React.FC<ClientListProps> = ({
 
   const needsVisit = (lastVisitDate?: string): boolean => {
       if (!lastVisitDate) return true;
-      const thirtyDaysAgo = new Date();
-      thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-      return new Date(lastVisitDate) < thirtyDaysAgo;
+      return lastVisitDate.slice(0, 10) < addDaysLocal(-30);
   }
 
   const clearFilters = () => {
@@ -298,7 +320,8 @@ const ClientList: React.FC<ClientListProps> = ({
     const matchesText =
       client.farmName.toLowerCase().includes(searchTerm.toLowerCase()) ||
       client.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (client.erpCode && client.erpCode.toLowerCase().includes(searchTerm.toLowerCase()));
+      (client.erpCode && client.erpCode.toLowerCase().includes(searchTerm.toLowerCase())) ||
+      (client.phone && client.phone.includes(searchTerm));
     const matchesLeadStatus = leadStatusFilter === 'All' || client.leadStatus === leadStatusFilter;
     const matchesPriority = priorityFilter === 'All' || client.priority === priorityFilter;
     return matchesText && matchesLeadStatus && matchesPriority;
@@ -308,12 +331,12 @@ const ClientList: React.FC<ClientListProps> = ({
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-            <h2 className="text-2xl font-semibold text-gray-700">Clientes</h2>
-            <p className="text-gray-500">Tu cartera de clientes.</p>
+            <h1 className="pd-h1">Mis clientes</h1>
+            <p className="pd-help" style={{ marginBottom: 0 }}>{clients.length} clientes y prospectos.</p>
         </div>
         <div className="flex w-full sm:w-auto">
-            <button onClick={() => setIsModalOpen(true)} className="w-full px-4 py-2 font-semibold text-white bg-green-600 rounded-md hover:bg-green-700 sm:w-auto">
-                + Añadir Cliente
+            <button onClick={() => setIsModalOpen(true)} className="pd-btn wide sm:w-auto">
+                ✨ Nuevo cliente o prospecto
             </button>
         </div>
       </div>
@@ -411,17 +434,17 @@ const ClientList: React.FC<ClientListProps> = ({
                     {needsVisit(client.lastVisit) && <div title="Necesita visita (más de 30 días)"><WarningIcon/></div>}
                 </div>
                 <div className="flex flex-col items-end">
-                    <span className={`px-2 py-1 text-xs font-semibold rounded-full ${statusColorMap[client.accountStatus]}`}>
-                        {client.accountStatus}
+                    <span className={`px-2 py-1 text-xs font-semibold rounded-full ${statusColorMap[client.accountStatus] || statusColorMap.OK}`}>
+                        {ACCOUNT_STATUS_LABEL[client.accountStatus] || client.accountStatus}
                     </span>
-                    <span className="text-[10px] text-gray-400 mt-2 font-bold uppercase">{client.leadStatus}</span>
+                    <span className="text-[11px] text-gray-500 mt-2 font-bold">{LEAD_STATUS_LABEL[client.leadStatus] || client.leadStatus}</span>
                 </div>
                 </div>
             </div>
           ))
         ) : (
           <div className="text-center py-10 bg-gray-50 rounded-lg border-2 border-dashed border-gray-200">
-            <p className="text-gray-400">No se encontraron clientes que coincidan con "{searchTerm}"</p>
+            <p className="text-gray-400">{searchTerm ? `No se encontraron clientes que coincidan con "${searchTerm}"` : 'No hay clientes con estos filtros.'}</p>
           </div>
         )}
       </div>

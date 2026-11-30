@@ -35,3 +35,7 @@ android/.idea/
 android/build/
 android/app/build/
 android/local.properties
+
+# Firebase
+.firebase/
+firebase-debug.log
