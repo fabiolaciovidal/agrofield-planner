@@ -3,8 +3,9 @@ import { addDaysLocal, toLocalDateInput } from './localDate';
 import { newRecordId } from './ids';
 import { distanceMeters, hasClientLocation, isValidCoords } from './clientLocation';
 import { mergeClientTasks } from './clientTasks';
+import { clientMatches, sortClientsByName } from './clientSearch';
 import { reconcileInteractions, reconcileTasks } from '../services/api';
-import { Interaction, SyncAction, Task, Visit } from '../types';
+import { Client, Interaction, SyncAction, Task, Visit } from '../types';
 
 describe('fechas locales', () => {
   it('usa el día del teléfono y no el de UTC', () => {
@@ -37,6 +38,18 @@ describe('ubicación del cliente', () => {
     const d = distanceMeters({ lat: -17.78, lon: -63.18 }, { lat: -17.789, lon: -63.18 });
     expect(Math.round(d)).toBeGreaterThan(950);
     expect(Math.round(d)).toBeLessThan(1050);
+  });
+});
+
+describe('búsqueda de clientes', () => {
+  const make = (id: number, farmName: string, erpCode = '') => ({ id, farmName, name: farmName, erpCode } as unknown as Client);
+
+  it('ordena alfabéticamente y busca sin importar tildes ni mayúsculas', () => {
+    const clients = [make(1, 'Zapata'), make(2, 'Ángel Peña', '000777'), make(3, 'agrícola beta')];
+    expect(sortClientsByName(clients).map((c) => c.id)).toEqual([3, 2, 1]);
+    expect(clientMatches(clients[1], 'angel pena')).toBe(true);
+    expect(clientMatches(clients[1], '0777')).toBe(true);
+    expect(clientMatches(clients[0], 'beta')).toBe(false);
   });
 });
 

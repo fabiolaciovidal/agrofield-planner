@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildVisitsReportRows, getUserFacingSyncError, isAuthenticationSessionError, parseImportedClients, reconcileClients, reconcileVisits } from './api';
+import { buildVisitsReportRows, erpClientId, getUserFacingSyncError, isAuthenticationSessionError, mergeImportedClients, parseImportedClients, reconcileClients, reconcileVisits } from './api';
 import { Client, SyncAction, Visit } from '../types';
 
 const makeClient = (id: number, name = 'Cliente'): Client => ({
@@ -130,11 +130,35 @@ describe('parseImportedClients', () => {
         });
     });
 
-    it('rechaza filas sin coordenadas en vez de inventar una ubicación', () => {
+    it('acepta clientes del ERP sin ubicación y no inventa coordenadas', () => {
+        const [client] = parseImportedClients([{
+            codigo_erp: '000123',
+            nombre_dueno: 'Cliente ERP',
+            estado_lead: 'activo',
+            prioridad: 'alta',
+        }], 100);
+        expect(client.coords).toBeNull();
+        expect(client.id).toBe(erpClientId('000123'));
+        expect(client.leadStatus).toBe('Active');
+        expect(client.priority).toBe('High');
+        expect(client.farmName).toBe('Cliente ERP');
+    });
+
+    it('rechaza filas con solo una de las dos coordenadas', () => {
         expect(() => parseImportedClients([{
-            nombre_finca: 'Sin ubicación',
             nombre_dueno: 'Cliente',
-        }], 100)).toThrow('Fila 2: falta latitud');
+            latitud: '-17.5',
+        }], 100)).toThrow('Fila 2: falta longitud');
+    });
+
+    it('reimportar conserva la ubicación y los datos cargados en el campo', () => {
+        const existing = { ...makeClient(77, 'Antes'), erpCode: '000123', phone: '7000', coords: { lat: -17.7, lon: -63.1 } };
+        const [imported] = parseImportedClients([{ codigo_erp: '000123', nombre_dueno: 'Después' }], 100);
+        const [merged] = mergeImportedClients([imported], [existing]);
+        expect(merged.id).toBe(77);
+        expect(merged.name).toBe('Después');
+        expect(merged.coords).toEqual({ lat: -17.7, lon: -63.1 });
+        expect(merged.phone).toBe('7000');
     });
 
     it('rechaza coordenadas fuera del rango geográfico válido', () => {
