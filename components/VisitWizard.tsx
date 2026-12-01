@@ -14,6 +14,7 @@ import {
   validateAgriculturalProfile,
 } from '../utils/clientAgriculture';
 import AgriculturalProfileForm from './AgriculturalProfileForm';
+import { clientMatches, sortClientsByName } from '../utils/clientSearch';
 
 export const VISIT_DRAFT_KEY = 'agrofield_visit_draft';
 
@@ -134,6 +135,7 @@ const VisitWizard: React.FC<VisitWizardProps> = ({
   const mainRef = useRef<HTMLDivElement>(null);
 
   const client = clientId != null ? clients.find((c) => c.id === clientId) || null : null;
+  const sortedClients = useMemo(() => sortClientsByName(clients), [clients]);
   const isProspect = mode === 'prospect';
   const displayName = isProspect ? (prospect.farmName || prospect.name) : (client?.farmName || client?.name || '');
   const previousProfile = client ? getAgriculturalProfile(client.agriculturalProfile, client.crops) : null;
@@ -431,14 +433,8 @@ const VisitWizard: React.FC<VisitWizardProps> = ({
     );
   }
 
-  const filteredClients = clients
-    .filter((item) => {
-      const term = search.trim().toLowerCase();
-      if (!term) return true;
-      return [item.farmName, item.name, item.erpCode, item.phone]
-        .some((value) => value?.toLowerCase().includes(term));
-    })
-    .sort((a, b) => (a.farmName || a.name).localeCompare(b.farmName || b.name))
+  const filteredClients = sortedClients
+    .filter((item) => clientMatches(item, search))
     .slice(0, 40);
 
   const renderStep = () => {
@@ -458,6 +454,11 @@ const VisitWizard: React.FC<VisitWizardProps> = ({
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
                 />
+                {!search.trim() && clients.length > filteredClients.length && (
+                  <p className="mb-2 text-sm" style={{ color: 'var(--pd-muted)' }}>
+                    Hay {clients.length.toLocaleString('es-BO')} clientes. Escriba parte del nombre o el código para encontrarlo.
+                  </p>
+                )}
                 {clients.length === 0 && (
                   <div className="pd-notice warn">Todavía no tiene clientes en el teléfono. Toque "Cliente nuevo / prospecto" o actualice los datos con internet.</div>
                 )}

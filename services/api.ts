@@ -324,6 +324,35 @@ const getImportCoordinate = (
     return value;
 };
 
+const hasImportValue = (row: Record<string, unknown>, keys: string[]) => keys.some((key) => {
+    const value = row[key];
+    return value !== undefined && value !== null && String(value).trim() !== '';
+});
+
+// Rango reservado para clientes del ERP: el mismo código de Protheus siempre
+// produce el mismo id, así reimportar el maestro actualiza en vez de duplicar.
+// (Date.now() ≈ 1,8e12 y newRecordId ≈ 1,8e15 no caen en este rango.)
+const ERP_ID_BASE = 5_000_000_000_000;
+
+export const erpClientId = (erpCode: string): number | null => {
+    const match = erpCode.trim().match(/^(\d{1,8})(?:-(\d{1,2}))?$/);
+    if (!match) return null;
+    return ERP_ID_BASE + Number(match[1]) * 100 + Number(match[2] || 0);
+};
+
+const LEAD_STATUS_IMPORT: Record<string, Client['leadStatus']> = {
+    prospect: 'Prospect', prospecto: 'Prospect',
+    active: 'Active', activo: 'Active', cliente: 'Active',
+    inactive: 'Inactive', inactivo: 'Inactive',
+    lost: 'Lost', perdido: 'Lost',
+};
+
+const PRIORITY_IMPORT: Record<string, Client['priority']> = {
+    high: 'High', alta: 'High',
+    medium: 'Medium', media: 'Medium',
+    low: 'Low', baja: 'Low',
+};
+
 export const parseImportedClients = (
     data: Record<string, unknown>[],
     baseId = Date.now(),
@@ -332,24 +361,61 @@ export const parseImportedClients = (
         throw new Error('El archivo de clientes no contiene registros.');
     }
 
-    return data.map((row, i) => ({
-        id: baseId + i,
-        name: String(row.nombre_dueno || row.nombre_dueño || row.cliente || row.nombre || 'Desconocido').trim(),
-        farmName: String(row.nombre_finca || row.finca || 'Finca Sin Nombre').trim(),
-        address: String(row.direccion || row.address || 'No especificada').trim(),
-        coords: {
+    return data.map((row, i) => {
+        // La ubicación es opcional (el ERP no la tiene); si viene, debe ser válida.
+        const hasLat = hasImportValue(row, ['latitud', 'lat']);
+        const hasLon = hasImportValue(row, ['longitud', 'lon', 'lng']);
+        if (hasLat !== hasLon) {
+            throw new Error(`Fila ${i + 2}: falta ${hasLat ? 'longitud' : 'latitud'}. Complete ambas o deje ambas vacías.`);
+        }
+        const coords = hasLat && hasLon ? {
             lat: getImportCoordinate(row, ['latitud', 'lat'], 'latitud', i + 2, -90, 90),
             lon: getImportCoordinate(row, ['longitud', 'lon', 'lng'], 'longitud', i + 2, -180, 180),
-        },
-        contactPerson: String(row.contacto || row.nombre_dueno || row.nombre_dueño || row.cliente || 'Desconocido').trim(),
-        phone: String(row.telefono || row.phone || '').trim(),
-        accountStatus: (row.estado_cuenta || row.accountStatus || 'OK') as Client['accountStatus'],
-        vendedorId: String(row.vendedor_codigo || row.vendedorId || '').trim() || undefined,
-        leadStatus: (row.estado_lead || row.leadStatus || 'Prospect') as Client['leadStatus'],
-        priority: (row.prioridad || row.priority || 'Medium') as Client['priority'],
-        crops: String(row.cultivos || row.crops || '').split('|').map((crop) => crop.trim()).filter(Boolean),
-        erpCode: String(row.codigo_erp || row.erpCode || '').trim(),
-    }));
+        } : null;
+        const erpCode = String(row.codigo_erp || row.erpCode || '').trim();
+        const name = String(row.nombre_dueno || row.nombre_dueño || row.cliente || row.nombre || 'Desconocido').trim();
+        const leadKey = String(row.estado_lead || row.leadStatus || '').trim().toLowerCase();
+        const priorityKey = String(row.prioridad || row.priority || '').trim().toLowerCase();
+
+        return {
+            id: erpClientId(erpCode) ?? baseId + i,
+            name,
+            farmName: String(row.nombre_finca || row.finca || name).trim(),
+            address: String(row.direccion || row.address || '').trim() || 'Sin dirección registrada',
+            coords,
+            contactPerson: String(row.contacto || row.nombre_dueno || row.nombre_dueño || row.cliente || name).trim(),
+            phone: String(row.telefono || row.phone || '').trim(),
+            accountStatus: (row.estado_cuenta || row.accountStatus || 'OK') as Client['accountStatus'],
+            vendedorId: String(row.vendedor_codigo || row.vendedorId || '').trim() || undefined,
+            leadStatus: LEAD_STATUS_IMPORT[leadKey] || 'Prospect',
+            priority: PRIORITY_IMPORT[priorityKey] || 'Medium',
+            crops: String(row.cultivos || row.crops || '').split('|').map((crop) => crop.trim()).filter(Boolean),
+            erpCode,
+            ...(hasImportValue(row, ['ultima_visita', 'lastVisit']) ? { lastVisit: String(row.ultima_visita || row.lastVisit).trim() } : {}),
+        };
+    });
+};
+
+// Al reimportar, conserva lo que el asesor cargó en el campo (ubicación,
+// datos productivos, teléfono) cuando el archivo no lo trae.
+export const mergeImportedClients = (imported: Client[], existing: Client[]): Client[] => {
+    const byErp = new Map(existing.filter((c) => c.erpCode).map((c) => [c.erpCode!.trim(), c]));
+    const byId = new Map(existing.map((c) => [c.id, c]));
+    return imported.map((client) => {
+        const previous = (client.erpCode && byErp.get(client.erpCode)) || byId.get(client.id);
+        if (!previous) return client;
+        return {
+            ...previous,
+            ...client,
+            id: previous.id,
+            coords: client.coords || previous.coords || null,
+            phone: client.phone || previous.phone,
+            crops: client.crops.length ? client.crops : previous.crops,
+            agriculturalProfile: previous.agriculturalProfile,
+            lastVisit: previous.lastVisit && (!client.lastVisit || previous.lastVisit > client.lastVisit) ? previous.lastVisit : client.lastVisit,
+            vendedorId: client.vendedorId || previous.vendedorId,
+        };
+    });
 };
 
 export const bulkImport = async (
@@ -358,11 +424,14 @@ export const bulkImport = async (
     isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true,
 ): Promise<void> => {
     if (type === 'Clientes') {
-        const clients = parseImportedClients(data);
         const existing = await db.getClients();
+        const clients = mergeImportedClients(parseImportedClients(data), existing);
 
         if (supabaseClient.isSupabaseConfigured() && isOnline) {
-            await supabaseClient.upsertClients(clients);
+            // En bloques para no enviar miles de filas en una sola petición.
+            for (let start = 0; start < clients.length; start += 500) {
+                await supabaseClient.upsertClients(clients.slice(start, start + 500));
+            }
         } else if (supabaseClient.isSupabaseConfigured()) {
             for (const client of clients) {
                 await sync.queueAction({
@@ -374,7 +443,9 @@ export const bulkImport = async (
             }
         }
 
-        await db.saveClients([...existing, ...clients]);
+        const merged = new Map(existing.map((client) => [client.id, client]));
+        clients.forEach((client) => merged.set(client.id, client));
+        await db.saveClients([...merged.values()]);
         return;
     }
     if (type === 'Campañas') {

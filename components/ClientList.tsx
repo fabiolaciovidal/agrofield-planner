@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Client, ClientPriority, LeadStatus } from '../types';
 import Modal from './Modal';
 import * as api from '../services/api';
 import { getBestEffortCurrentPosition } from '../utils/geolocation';
 import { ACCOUNT_STATUS_LABEL, LEAD_STATUS_LABEL } from '../utils/labels';
 import { addDaysLocal } from '../utils/localDate';
+import { clientMatches, sortClientsByName } from '../utils/clientSearch';
 
 const statusColorMap = {
   OK: 'bg-green-100 text-green-800',
@@ -316,12 +317,11 @@ const ClientList: React.FC<ClientListProps> = ({
 
   const hasActiveFilters = leadStatusFilter !== 'All' || priorityFilter !== 'All';
 
-  const filteredClients = clients.filter(client => {
-    const matchesText =
-      client.farmName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      client.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (client.erpCode && client.erpCode.toLowerCase().includes(searchTerm.toLowerCase())) ||
-      (client.phone && client.phone.includes(searchTerm));
+  // Con el maestro completo (miles de clientes) no se dibujan todos a la vez.
+  const MAX_VISIBLE_CLIENTS = 100;
+  const sortedClients = useMemo(() => sortClientsByName(clients), [clients]);
+  const filteredClients = sortedClients.filter(client => {
+    const matchesText = clientMatches(client, searchTerm);
     const matchesLeadStatus = leadStatusFilter === 'All' || client.leadStatus === leadStatusFilter;
     const matchesPriority = priorityFilter === 'All' || client.priority === priorityFilter;
     return matchesText && matchesLeadStatus && matchesPriority;
@@ -417,8 +417,13 @@ const ClientList: React.FC<ClientListProps> = ({
       />
 
       <div className="space-y-4">
+        {filteredClients.length > MAX_VISIBLE_CLIENTS && (
+          <p className="text-sm text-gray-500">
+            Mostrando {MAX_VISIBLE_CLIENTS} de {filteredClients.length.toLocaleString('es-BO')}. Use el buscador o los filtros para encontrar un cliente.
+          </p>
+        )}
         {filteredClients.length > 0 ? (
-          filteredClients.map(client => (
+          filteredClients.slice(0, MAX_VISIBLE_CLIENTS).map(client => (
             <div 
                 key={client.id} 
                 onClick={() => onSelectClient(client)}
